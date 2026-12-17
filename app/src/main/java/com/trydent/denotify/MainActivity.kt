@@ -62,6 +62,9 @@ private fun DeNotifyRoot() {
     var tab by remember { mutableStateOf(Tab.Rules) }
     var settings by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Pair<Rule, Boolean>?>(null) }
+    val snack = remember { SnackbarHostState() }
+    var updated by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(updated) { updated?.let { snack.showSnackbar("Updated to $it"); updated = null } }
 
     editing?.let { (rule, isNew) ->
         RuleEditorScreen(rule, isNew) { editing = null }
@@ -78,6 +81,7 @@ private fun DeNotifyRoot() {
             TopAppBar(
                 title = { Text("DeNotify") },
                 actions = {
+                    UpdatePill { updated = it }
                     if (tab == Tab.Activity) IconButton({ RuleStore.clearLog() }) { Icon(Icons.Filled.DeleteSweep, "Clear") }
                     IconButton({ settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
                 },
@@ -96,6 +100,7 @@ private fun DeNotifyRoot() {
                 }
             }
         },
+        snackbarHost = { SnackbarHost(snack) },
         floatingActionButton = {
             if (tab == Tab.Rules) ExtendedFloatingActionButton(
                 onClick = { editing = Rule(id = "r" + UUID.randomUUID().toString().take(8), action = Action.HIDE) to true },
@@ -193,6 +198,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 Switch(autoPaste, { autoPaste = it; RuleStore.setAutoPaste(it); if (!it) AutoPaste.disarm(ctx, "turned off") })
             }
             PageAckCard()
+            UpdatesCard()
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton({ export.launch("denotify-rules.json") }) { Text("Export rules") }
                 OutlinedButton({ import.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import rules") }

@@ -8,5 +8,6 @@ class DeNotifyApp : Application() {
         super.onCreate()
         RuleStore.init(this)
         AutoPaste.cleanupStale(this)
+        com.trydent.denotify.update.Updater.init(this)
     }
 }

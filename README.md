@@ -34,6 +34,12 @@ Page Ack, which answers PagerDuty SMS pages with their acknowledge code.
   clears the page and that reply from Messages' notifications, so only its own notification is
   left. A thread with a page that hasn't been acked is never cleared.
 - **Activity log** of what each rule did, and rule export/import as JSON.
+- **In-app updates.** DeNotify checks this repo's GitHub Releases when you open it (at most every
+  6 hours; can be turned off, and pre-releases are opt-in). A newer version shows as a pill in the
+  top bar: tap it for the release notes, then *Update* downloads the APK, checks its SHA-256
+  against what GitHub published and that it's signed with the same key as the installed app, and
+  hands it to Android's installer. Android asks once to allow DeNotify to install apps, and
+  confirms each update. Your rules, settings and granted permissions carry over.
 
 ## How it stays light
 
@@ -66,6 +72,9 @@ pm grant com.trydent.denotify android.permission.SEND_SMS      # Page Ack
 Android 15 and later blank out one-time codes in the notifications they hand to listener apps
 (only the code; the rest of the text stays). Without the `appops` line DeNotify can't copy
 codes, and Settings shows a warning with the command.
+
+Updates installed from inside the app (or over an existing install) keep all of these. Only
+uninstalling and reinstalling needs them again.
 
 ## Building
 

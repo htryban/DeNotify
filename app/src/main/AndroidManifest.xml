@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- In-app updates from GitHub Releases. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Granted with root (pm grant); lets DeNotify switch its paste service on only while a code is fresh. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
@@ -51,6 +54,9 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".SentReceiver" android:exported="false" />
+
+        <!-- The installer's verdict for an in-app update. -->
+        <receiver android:name=".update.InstallResultReceiver" android:exported="false" />
 
         <service
             android:name=".PasteService"
