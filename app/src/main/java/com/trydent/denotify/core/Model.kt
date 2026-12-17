@@ -33,7 +33,7 @@ data class LogEntry(
 )
 
 /** The text parts of a notification, extracted once per post. */
-data class NotifText(val title: String, val body: String) {
+data class NotifText(val title: String, val body: String, /** The short text alone (EXTRA_TEXT), without the expanded body. */ val shortBody: String = body) {
     val any: String get() = title + "\n" + body
 }
 

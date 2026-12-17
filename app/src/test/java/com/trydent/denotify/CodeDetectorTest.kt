@@ -30,6 +30,30 @@ class CodeDetectorTest {
     @Test fun phoneNumberOnly() = assertNull(code("Please verify by calling +1 555 010 4477"))
     @Test fun accountEnding() = assertNull(code("Confirm: card account ending 4455 was used"))
 
+    // Gmail: title = sender, short text = subject/preview, big text = the whole email with dates and footers.
+    private val footer = "\nNeed help? Visit our FAQ's or contact us via our support page.\nThis email was sent to someone@example.com.\n" +
+        "Terms of Use | Privacy Policy\n© 2011-2026 AXS. All rights reserved.\n110 East 9th Street, Suite B800, Los Angeles, 90079"
+    private fun email(title: String, short: String, body: String) = NotifText(title, "$short\n$body$footer", short)
+
+    @Test fun emailCodeInPreview() = assertEquals("461339", CodeDetector.extract(email("AXS Tickets",
+        "Your AXS verification code is: 461339", "Your AXS verification code is: 461339\nUse it to sign in to the 2026 season. It expires in 10 minutes.")))
+    @Test fun emailCodeOnlyInBody() = assertEquals("461339", CodeDetector.extract(email("AXS Tickets",
+        "Your verification code", "Hi,\nPlease enter this code to sign in to your account for the 2026 season:\n\n461339\n\nIt expires in 10 minutes.")))
+    @Test fun emailCodeLaterInBody() = assertEquals("518204", CodeDetector.extract(email("service@paypal.com",
+        "Your security code", "Hello,\nWe received a request to log in on Dec 17, 2026 from a new device in Kansas City, MO 64105.\n" +
+            "Your PayPal security code is 518204. It expires in 10 minutes.")))
+    @Test fun emailNoCode() = assertNull(CodeDetector.extract(email("AXS Guest Services", "You Successfully Transferred Tickets",
+        "You successfully transferred the following tickets:\n2 tickets for 2026 Hall of Fame Classic - Premium at T-Mobile Center, " +
+            "Kansas City, MO on Friday 12-18-26 at 06:00 PM\nGet In With The AXS App\nIt's easy: get the app, sign in to see your tickets, and show your phone at the gate.")))
+    @Test fun emailYearNotCode() = assertNull(CodeDetector.extract(email("Store", "Confirm your order",
+        "Thanks for shopping in 2026. Use promo code 4471 at checkout. Confirm your email to keep your account.")))
+    @Test fun yearRange() = assertNull(code("Sign in to see your tickets. © 2011-2026 AXS. All rights reserved."))
+    @Test fun transferEmailShortMode() = assertNull(CodeDetector.extract(NotifText("AXS Guest Services",
+        "You Successfully Transferred Tickets\nIt's easy: get the app, sign in to see your tickets.\n© 2011-2026 AXS. All rights reserved.\nLos Angeles, 90079")))
+    @Test fun yearMarked() = assertEquals("2026", code("Your code is 2026"))
+    @Test fun promoCode() = assertNull(code("Use promo code 7781 for 20% off"))
+    @Test fun context() = assertEquals("…this is your AXS verification code is: 461339", CodeDetector.context(NotifText("AXS Tickets", "Hello there, this is your AXS verification code is: 461339"), "461339"))
+
     @Test fun ruleMatching() {
         val r = Rule("a", packages = listOf("p"), field = Field.TITLE, patterns = listOf("Hello"))
         assertTrue(RuleMatcher.matches(r, "p", NotifText("say hello", "")))

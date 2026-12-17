@@ -17,6 +17,24 @@ import com.trydent.denotify.core.LogEntry
 import com.trydent.denotify.core.RuleStore
 
 /**
+ * Android 15+ redacts one-time codes in notifications sent to listeners that lack
+ * RECEIVE_SENSITIVE_NOTIFICATIONS (a role permission, also an app op that root or adb can allow).
+ */
+object CodeAccess {
+    private const val OP = "android:receive_sensitive_notifications"
+    const val COMMAND = "appops set com.trydent.denotify RECEIVE_SENSITIVE_NOTIFICATIONS allow"
+
+    fun allowed(ctx: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 35) return true
+        if (ctx.checkSelfPermission("android.permission.RECEIVE_SENSITIVE_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED) return true
+        return try {
+            ctx.getSystemService(android.app.AppOpsManager::class.java)
+                .unsafeCheckOpNoThrow(OP, android.os.Process.myUid(), ctx.packageName) == android.app.AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) { true }  // op unknown on this build: nothing is redacted
+    }
+}
+
+/**
  * Auto-paste for 2FA codes.
  *
  * The accessibility service is off almost all the time. When a code is copied, [arm] adds it to
@@ -89,6 +107,8 @@ class PasteService : AccessibilityService() {
         "code", "otp", "verif", "one-time", "one time", "passcode", "pin", "2fa", "mfa", "token",
         "security", "authenticat", "sms", "digit",
     )
+    private var rejected: AccessibilityNodeInfo? = null
+    private var rejectedAt = 0L
     private val skipPkgs = setOf("com.android.systemui", "com.google.android.inputmethod.latin")
 
     override fun onServiceConnected() {
@@ -122,8 +142,11 @@ class PasteService : AccessibilityService() {
         val pkg = node.packageName?.toString() ?: return
         if (pkg == packageName || pkg in skipPkgs) return
         if (!isEmpty(node)) return
+        // Content-change events come often; don't re-examine the same rejected field over and over.
+        val now = System.currentTimeMillis()
+        if (node == rejected && now - rejectedAt < 1500) return
         val split = splitBoxes(node)
-        if (split == null && !looksLikeCodeField(node)) return
+        if (split == null && !looksLikeCodeField(node)) { rejected = node; rejectedAt = now; return }
 
         // Make sure the clipboard still holds the code, then paste.
         DeNotifyListener.copyToClipboard(this, code)
@@ -182,7 +205,43 @@ class PasteService : AccessibilityService() {
         if (numeric && max in 4..8) return true
         // Otherwise a numeric (or short) field on a screen that talks about a code.
         if (numeric || max in 4..8) return screenMentionsCode(n)
+        // Jetpack Compose and some web fields report no input type or length at all. Accept a plain field when the
+        // screen asks for a code, it is the only empty one, and nothing about it says it is for something else.
+        if (cls == 0 || cls == InputType.TYPE_CLASS_TEXT) {
+            if (otherPurpose(n.hintText) || otherPurpose(n.contentDescription) || otherPurpose(n.viewIdResourceName)) return false
+            if (otherPurpose(n.extras?.getCharSequence("AccessibilityNodeInfo.hint"))) return false
+            val root = rootInActiveWindow ?: return false
+            val scan = WindowScan().also { it.walk(root, 0) }
+            return scan.codeWords && scan.emptyFields <= 1 && !scan.password
+        }
         return false
+    }
+
+    private fun otherPurpose(s: CharSequence?): Boolean {
+        val l = s?.toString()?.lowercase() ?: return false
+        return listOf("search", "message", "name", "email", "e-mail", "address", "phone", "password", "comment", "note", "url", "promo", "coupon")
+            .any { l.contains(it) }
+    }
+
+    /** One bounded pass over the window: does it ask for a code, how many empty fields, any password field. */
+    private inner class WindowScan {
+        var codeWords = false; var emptyFields = 0; var password = false; var seen = 0
+        fun walk(n: AccessibilityNodeInfo, d: Int) {
+            if (d > 25 || seen > 600) return
+            seen++
+            if (n.isEditable) {
+                if (isEmpty(n)) emptyFields++
+                if (n.isPassword) password = true
+            } else if (!codeWords && (strongCodeText(n.text) || strongCodeText(n.contentDescription))) codeWords = true
+            for (i in 0 until minOf(n.childCount, 60)) n.getChild(i)?.let { walk(it, d + 1) }
+        }
+    }
+
+    private fun strongCodeText(s: CharSequence?): Boolean {
+        val l = s?.toString()?.lowercase() ?: return false
+        if (l.length > 300) return false
+        return listOf("code", "verif", "one-time", "one time", "passcode", "otp", "2fa", "authenticat").any { l.contains(it) } &&
+            !l.contains("promo") && !l.contains("zip") && !l.contains("coupon")
     }
 
     /** Looks at the field's nearby text (parents up to 3 levels) for code-related words. */

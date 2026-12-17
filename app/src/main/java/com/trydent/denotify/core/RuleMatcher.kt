@@ -29,6 +29,6 @@ object RuleMatcher {
         if (!matches(rule, pkg, t)) return false
         if (rule.action != Action.COPY_CODE) return true
         if (t.title.contains("342683") || t.body.contains("342683")) return false
-        return CodeDetector.extract(t.any) != null
+        return CodeDetector.extract(t) != null
     }
 }

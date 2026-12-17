@@ -33,7 +33,7 @@ fun LiveScreen(pad: PaddingValues) {
 
     // Which rule would act on each item. Rules that hide things win over copy-code for the label.
     fun caughtBy(i: LiveItem): String? {
-        val t = NotifText(i.title, i.body)
+        val t = NotifText(i.title, i.body, i.shortBody)
         val r = rules.filter { RuleMatcher.wouldFire(it, i.pkg, t) }.minByOrNull { when (it.action) { Action.COPY_CODE -> 1; Action.COOLDOWN -> 2; else -> 0 } }
         return r?.let { it.name ?: it.patterns.firstOrNull() ?: "rule" }
     }

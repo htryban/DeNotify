@@ -242,8 +242,8 @@ fun AppPickerDialog(selected: List<String>, onDismiss: () -> Unit, onOk: (List<S
 fun MatchPreview(rule: Rule, source: LiveItem?) {
     val live by DeNotifyListener.live.collectAsStateWithLifecycle()
     val all = live.active + live.snoozed
-    val ownMatch = source?.let { RuleMatcher.matches(rule, it.pkg, NotifText(it.title, it.body)) }
-    val others = all.filter { it.key != source?.key && RuleMatcher.matches(rule, it.pkg, NotifText(it.title, it.body)) }
+    val ownMatch = source?.let { RuleMatcher.matches(rule, it.pkg, NotifText(it.title, it.body, it.shortBody)) }
+    val others = all.filter { it.key != source?.key && RuleMatcher.matches(rule, it.pkg, NotifText(it.title, it.body, it.shortBody)) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (ownMatch != null) {
             Text(

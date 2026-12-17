@@ -134,13 +134,17 @@ private fun ActivityScreen(pad: PaddingValues) {
 private fun SettingsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(false) }
+    var codesVisible by remember { mutableStateOf(true) }
     var paused by remember { mutableStateOf(RuleStore.paused) }
     var autoPaste by remember { mutableStateOf(RuleStore.autoPaste) }
     var msg by remember { mutableStateOf<String?>(null) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val o = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME) granted = ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx)
+            if (e == Lifecycle.Event.ON_RESUME) {
+                granted = ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx)
+                codesVisible = CodeAccess.allowed(ctx)
+            }
         }
         owner.lifecycle.addObserver(o)
         onDispose { owner.lifecycle.removeObserver(o) }
@@ -164,6 +168,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     Text("Notification access", style = MaterialTheme.typography.titleMedium)
                     Text(if (granted) "Granted" else "Not granted: DeNotify can't see notifications")
                     Button({ ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Open settings") }
+                    if (granted && !codesVisible) {
+                        Text("Android hides verification codes from DeNotify, so it can't copy them. Allow it once with root or adb:",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(CodeAccess.COMMAND, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                        }
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -200,6 +211,7 @@ private fun PageAckCard() {
     var perms by remember { mutableStateOf(hasPerms()) }
     var on by remember { mutableStateOf(PageAck.enabled(ctx)) }
     var senders by remember { mutableStateOf(PageAck.senders(ctx)) }
+    var clear by remember { mutableStateOf(PageAck.clearThread(ctx)) }
     var test by remember { mutableStateOf("") }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { perms = hasPerms() }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -219,6 +231,14 @@ private fun PageAckCard() {
                 Switch(on, { on = it; PageAck.setEnabled(ctx, it) })
             }
             if (!perms) Button({ ask.launch(need) }) { Text("Grant SMS permission") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Clear PagerDuty texts", style = MaterialTheme.typography.bodyLarge)
+                    Text("Once PagerDuty confirms the ack, remove the page and its reply from Messages' notifications. " +
+                        "DeNotify's own notification for the page stays.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(clear, { clear = it; PageAck.setClearThread(ctx, it) })
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(senders, { senders = it }, Modifier.weight(1f), label = { Text("Sender numbers (comma separated)") },
                     singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone))

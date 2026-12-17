@@ -17,4 +17,12 @@ class AckParserTest {
         assertFalse(AckParser.senderMatches("342683", "3426830"))
         assertFalse(AckParser.senderMatches("", "342683"))
     }
+
+    private val reply = "1 (of 1) acknowledged. You are now assigned 0 triggered incidents."
+    @Test fun confirmation() { assertTrue(AckParser.isConfirmation(reply)); assertFalse(AckParser.isConfirmation(page)) }
+    @Test fun handledAfterAck() = assertTrue(AckParser.allHandled(setOf("57009:4"), listOf(page, reply)))
+    @Test fun notHandledBeforeAck() = assertFalse(AckParser.allHandled(emptySet(), listOf(page)))
+    @Test fun newPageKeepsThread() = assertFalse(AckParser.allHandled(setOf("57009:4"),
+        listOf(page, reply, "ALRT #57010 on Service: [prod] down Reply 14: Ack, 16: Resolv")))
+    @Test fun otherTextsAreNotPagerDuty() = assertFalse(AckParser.allHandled(emptySet(), listOf("hey are you around?")))
 }

@@ -37,6 +37,27 @@ object PageAck {
     fun senders(c: Context): String = sp(c).getString("senders", AckParser.DEFAULT_SENDER) ?: AckParser.DEFAULT_SENDER
     fun setSenders(c: Context, s: String) = sp(c).edit().putString("senders", s.trim()).apply()
 
+    /** When PagerDuty's "acknowledged" reply last arrived; Messages notifications for the thread are cleared after it. */
+    @Volatile var confirmedAt = 0L
+    fun clearThread(c: Context) = sp(c).getBoolean("clear_thread", true)
+    fun setClearThread(c: Context, on: Boolean) = sp(c).edit().putBoolean("clear_thread", on).apply()
+
+    fun isConfirmation(body: String) = AckParser.isConfirmation(body)
+
+    /** Pages whose ack was sent, as "alert:code". */
+    fun acked(c: Context): Set<String> = sp(c).getString("acked", "").orEmpty().split('\n').filter { it.isNotEmpty() }.toSet()
+
+    @Synchronized
+    fun markAcked(c: Context, key: String) {
+        val l = sp(c).getString("acked", "").orEmpty().split('\n').filter { it.isNotEmpty() && it != key }.toMutableList()
+        l += key
+        while (l.size > SEEN_MAX) l.removeAt(0)
+        sp(c).edit().putString("acked", l.joinToString("\n")).apply()
+    }
+
+    fun pageKey(body: String, code: String) = AckParser.pageKey(body, code)
+    fun allHandled(c: Context, texts: List<String>) = AckParser.allHandled(acked(c), texts)
+
     /** True the first time a key is seen; guards against a page being delivered twice. */
     @Synchronized
     fun firstTime(c: Context, key: String): Boolean {
@@ -104,9 +125,17 @@ class SmsReceiver : BroadcastReceiver() {
         val code = AckParser.ackCode(body)
         val alert = AckParser.alertId(body)
         val what = if (alert != null) "#$alert" else "page"
-        if (code == null) { PageAck.log(c, what, "no ack code", "ignored", body); return }
+        if (code == null) {
+            if (PageAck.isConfirmation(body)) {
+                PageAck.confirmedAt = System.currentTimeMillis()
+                PageAck.log(c, "reply", "confirmed", "PagerDuty acknowledged", body)
+                // Messages posts its notification for this reply in a moment; the listener clears it then.
+                DeNotifyListener.instance?.clearPagerThread()
+            } else PageAck.log(c, what, "no ack code", "ignored", body)
+            return
+        }
         if (!PageAck.enabled(c)) { PageAck.log(c, what, "ack $code", "off, not sent", body); return }
-        val key = "${alert ?: body.hashCode()}:$code"
+        val key = PageAck.pageKey(body, code)
         if (!PageAck.firstTime(c, key)) { PageAck.log(c, what, "ack $code", "duplicate, skipped", body); return }
 
         val subId = intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, SubscriptionManager.getDefaultSmsSubscriptionId())
@@ -114,7 +143,7 @@ class SmsReceiver : BroadcastReceiver() {
             var sms = c.getSystemService(SmsManager::class.java)
             if (SubscriptionManager.isValidSubscriptionId(subId)) sms = sms.createForSubscriptionId(subId)
             val sent = Intent(c, SentReceiver::class.java)
-                .putExtra("what", what).putExtra("code", code).putExtra("to", from).putExtra("body", body)
+                .putExtra("what", what).putExtra("code", code).putExtra("to", from).putExtra("body", body).putExtra("key", key)
             val pi = PendingIntent.getBroadcast(c, key.hashCode(), sent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             PageAck.notify(c, what, code, from, body, "sending")
             sms.sendTextMessage(from, null, code, pi, null)
@@ -135,6 +164,7 @@ class SentReceiver : BroadcastReceiver() {
         val body = intent.getStringExtra("body").orEmpty()
         val rc = resultCode
         if (rc == Activity.RESULT_OK) {
+            intent.getStringExtra("key")?.let { PageAck.markAcked(c, it) }
             PageAck.log(c, what, "ack $code", "sent")
             PageAck.notify(c, what, code, to, body, "sent")
         } else {

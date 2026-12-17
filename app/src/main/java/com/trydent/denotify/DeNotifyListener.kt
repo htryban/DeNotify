@@ -32,6 +32,7 @@ data class LiveItem(
     val channel: String,
     val snoozed: Boolean,
     val postTime: Long,
+    val shortBody: String = body,
 )
 
 data class LiveState(val connected: Boolean = false, val active: List<LiveItem> = emptyList(), val snoozed: List<LiveItem> = emptyList())
@@ -67,6 +68,7 @@ class DeNotifyListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (System.currentTimeMillis() - PageAck.confirmedAt < CLEAR_WINDOW_MS && clearIfPagerThread(sbn)) return
         process(sbn, initial = false)
         if (liveVisible) scheduleRefresh()
     }
@@ -164,27 +166,75 @@ class DeNotifyListener : NotificationListenerService() {
         "failed: ${e.javaClass.simpleName}"
     }
 
-    private fun hit(rule: Rule, sbn: StatusBarNotification, text: NotifText, result: String, actionLabel: String? = null) {
+    private fun hit(rule: Rule, sbn: StatusBarNotification, text: NotifText, result: String, actionLabel: String? = null, detail: String? = null) {
         val now = System.currentTimeMillis()
         RuleStore.recordHit(rule.id, now)
         RuleStore.addLog(
             LogEntry(now, rule.name ?: rule.patterns.firstOrNull() ?: "rule", sbn.packageName,
-                text.title.take(120), actionLabel ?: rule.action.name.lowercase(), result)
+                (text.title.take(80) + (detail?.let { ": $it" } ?: "")).take(160), actionLabel ?: rule.action.name.lowercase(), result)
         )
     }
 
     private fun handleCode(rule: Rule, sbn: StatusBarNotification, text: NotifText) {
         if (text.title.contains(PAGER_SENDER) || text.body.contains(PAGER_SENDER)) return
-        val code = CodeDetector.extract(text.any) ?: return
-        if (LastCode.key == sbn.key && LastCode.code == code) return
+        // A group summary repeats its children (Gmail posts both); the child is enough.
+        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        // Android blanks the code out for listeners without sensitive-notification access; what's left (a year,
+        // an address) is not the code. Say so instead of guessing.
+        if (android.os.Build.VERSION.SDK_INT >= 35 && !CodeAccess.allowed(this)) {
+            val r = Ranking()
+            if (runCatching { currentRanking.getRanking(sbn.key, r) }.getOrDefault(false) && sensitive(r)) {
+                if (LastCode.key != sbn.key) { LastCode.key = sbn.key; hit(rule, sbn, text, "code hidden by Android", "copy code") }
+                return
+            }
+        }
+        val code = CodeDetector.extract(text) ?: return
+        if (LastCode.code == code && (LastCode.key == sbn.key || System.currentTimeMillis() - LastCode.at < CODE_TTL_MS)) return
         if (sbn.postTime < LastCode.postTime) return
         LastCode.code = code; LastCode.at = System.currentTimeMillis(); LastCode.pkg = sbn.packageName; LastCode.key = sbn.key; LastCode.postTime = sbn.postTime
         copyToClipboard(this, code)
         val label = appLabel(this, sbn.packageName)
         postCodeNotification(this, code, label)
         AutoPaste.arm(this, code, sbn.packageName)
-        hit(rule, sbn, text, "copied $code", "copy code")
+        hit(rule, sbn, text, "copied $code", "copy code", CodeDetector.context(text, code))
     }
+
+    // ---- Page Ack: clear the PagerDuty thread from Messages once acknowledged ----
+    /** Called when PagerDuty's "acknowledged" reply arrives. */
+    fun clearPagerThread() {
+        handler.post {
+            try { for (sbn in activeNotifications ?: emptyArray()) clearIfPagerThread(sbn) } catch (_: Exception) {}
+        }
+    }
+
+    private fun clearIfPagerThread(sbn: StatusBarNotification): Boolean {
+        if (!PageAck.clearThread(this) || !sbn.isClearable) return false
+        val pkg = sbn.packageName
+        if (pkg != "com.google.android.apps.messaging" && pkg != android.provider.Telephony.Sms.getDefaultSmsPackage(this)) return false
+        val n = sbn.notification
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
+        val e = n.extras
+        val title = (e.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: e.getCharSequence(Notification.EXTRA_TITLE))?.toString().orEmpty()
+        val msgs = e.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable::class.java)
+            ?.mapNotNull { (it as? android.os.Bundle)?.getCharSequence("text")?.toString() }.orEmpty()
+        // A bare number is the ack reply itself, if Messages shows it.
+        val texts = msgs.ifEmpty { listOfNotNull(e.getCharSequence(Notification.EXTRA_TEXT)?.toString()) }
+            .filter { t -> t.isNotBlank() && !t.trim().all { it.isDigit() } }
+        // The thread is PagerDuty's: its title is a watched sender, or everything in it reads like PagerDuty.
+        val fromSender = AckParser.senderMatches(PageAck.senders(this), title)
+        if (!fromSender && texts.any { AckParser.ackCode(it) == null && !PageAck.isConfirmation(it) }) return false
+        if (!PageAck.allHandled(this, texts)) return false
+        return try {
+            cancelNotification(sbn.key)
+            PageAck.log(this, "thread", "clear", "removed from Messages notifications")
+            true
+        } catch (_: Exception) { false }
+    }
+
+    /** Ranking.hasSensitiveContent() is hidden; false if this build doesn't have it. */
+    private fun sensitive(r: Ranking): Boolean = runCatching {
+        Ranking::class.java.getMethod("hasSensitiveContent").invoke(r) as Boolean
+    }.getOrDefault(false)
 
     // ---- live state ----
     fun refreshLive() {
@@ -200,6 +250,7 @@ class DeNotifyListener : NotificationListenerService() {
                 sbn.key, sbn.packageName, t.title, t.body,
                 ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
                 clearable = sbn.isClearable, silent = silent, channel = ch, snoozed = snoozed, postTime = sbn.postTime,
+                shortBody = t.shortBody,
             )
         }
         val active = try { (activeNotifications ?: emptyArray()).map { build(it, false) } } catch (_: Exception) { emptyList() }
@@ -224,6 +275,8 @@ class DeNotifyListener : NotificationListenerService() {
         const val MUTE_GRACE_MS = 5_000L
         const val HINT_EXTRA_MS = 1_000L
         const val CODE_TTL_MS = 3 * 60 * 1000L
+        /** After PagerDuty's reply, how long a reposted Messages notification for the thread is still cleared. */
+        const val CLEAR_WINDOW_MS = 60_000L
         const val PAGER_SENDER = "342683"
         const val CHANNEL = "codes"
 
@@ -247,13 +300,21 @@ class DeNotifyListener : NotificationListenerService() {
                 val s = cs?.toString()?.trim().orEmpty()
                 if (s.isNotEmpty()) { if (sb.isNotEmpty()) sb.append('\n'); sb.append(s) }
             }
-            add(e.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: e.getCharSequence(Notification.EXTRA_TEXT))
+            val text = e.getCharSequence(Notification.EXTRA_TEXT)
+            val big = e.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            add(big ?: text)
             add(e.getCharSequence(Notification.EXTRA_SUB_TEXT))
             e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { add(it) }
             val msgs = e.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable::class.java)
-            val last = msgs?.lastOrNull() as? android.os.Bundle
-            add(last?.getCharSequence("text"))
-            return NotifText(title, sb.toString())
+            val last = (msgs?.lastOrNull() as? android.os.Bundle)?.getCharSequence("text")
+            add(last)
+            // Short text for code detection: what the collapsed notification shows (an email's preview line,
+            // not its whole body).
+            val short = buildString {
+                append((if (big != null && text != null) text else big ?: text)?.toString()?.trim().orEmpty())
+                last?.toString()?.trim()?.takeIf { it.isNotEmpty() && !contains(it) }?.let { append('\n').append(it) }
+            }
+            return NotifText(title, sb.toString(), short)
         }
 
         fun appLabel(ctx: Context, pkg: String): String = try {

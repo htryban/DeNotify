@@ -17,15 +17,22 @@ Page Ack, which answers PagerDuty SMS pages with their acknowledge code.
   and what else it would catch.
 - **Copy 2FA codes.** Codes in SMS, email or any app's notifications are copied to the clipboard
   (marked sensitive) and DeNotify posts a quiet "Code copied" notification with *Copy again*.
+  For emails it reads the subject and preview line first; in the full body a number only counts
+  right next to a word like "code" or "verification", so footer years, addresses and order
+  numbers are left alone. The activity log shows the words around each copied code.
 - **Auto-paste.** For two minutes after a code is copied, DeNotify switches on its accessibility
-  service, pastes the code into the first code field you tap (single fields and split
-  one-digit boxes), then switches the service off again. The code stays on the clipboard.
+  service, pastes the code into the first code field you tap (single fields, split one-digit
+  boxes, and Jetpack Compose fields on a screen that asks for a code), then switches the service
+  off again. The code stays on the clipboard.
 - **Chat cooldown.** After a conversation alerts, later messages in that conversation stay silent
   for a set time (2 minutes by default); other conversations still alert.
 - **Page Ack.** When a PagerDuty SMS page arrives ("… Reply 4: Ack, 6: Resolv …"), DeNotify
   replies with the Ack code so PagerDuty doesn't phone you. The text still lands in Messages, and
   DeNotify posts its own quiet "Acknowledged #N" notification (or a loud one if the reply fails).
   It doesn't need to be the default SMS app. Sender numbers are configurable in Settings.
+  Optionally (on by default), once PagerDuty texts back that the page is acknowledged, DeNotify
+  clears the page and that reply from Messages' notifications, so only its own notification is
+  left. A thread with a page that hasn't been acked is never cleared.
 - **Activity log** of what each rule did, and rule export/import as JSON.
 
 ## How it stays light
@@ -43,21 +50,28 @@ enabled only while a fresh code is waiting.
 
 ## Install
 
-Install the APK, open DeNotify, then grant notification access and (for auto-paste) the secure
-settings permission:
+Install the APK, open DeNotify, then grant notification access, access to codes in
+notifications, and (for auto-paste) the secure settings permission, from a root shell or
+`adb shell`:
 
 ```sh
 cmd notification allow_listener com.trydent.denotify/com.trydent.denotify.DeNotifyListener 0
+appops set com.trydent.denotify RECEIVE_SENSITIVE_NOTIFICATIONS allow   # Android 15+: see below
 pm grant com.trydent.denotify android.permission.POST_NOTIFICATIONS
 pm grant com.trydent.denotify android.permission.WRITE_SECURE_SETTINGS
 pm grant com.trydent.denotify android.permission.RECEIVE_SMS   # Page Ack
 pm grant com.trydent.denotify android.permission.SEND_SMS      # Page Ack
 ```
 
+Android 15 and later blank out one-time codes in the notifications they hand to listener apps
+(only the code; the rest of the text stays). Without the `appops` line DeNotify can't copy
+codes, and Settings shows a warning with the command.
+
 ## Building
 
 ```sh
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease      # signed if keystore.properties exists (storeFile, storePassword, keyAlias, keyPassword)
 ./gradlew testDebugUnitTest    # rule matcher, code detector and page parser tests
 ```
 

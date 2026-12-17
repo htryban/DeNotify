@@ -23,4 +23,27 @@ object AckParser {
         val f = digits(from)
         return senders.split(',').map { digits(it) }.any { it.isNotEmpty() && it == f }
     }
+
+    /** PagerDuty's reply to an ack, e.g. "1 (of 1) acknowledged. You are now assigned 0 triggered incidents." */
+    private val CONFIRM = Regex("""(?i)\backnowledged\b""")
+    fun isConfirmation(body: String) = ackCode(body) == null && CONFIRM.containsMatchIn(body)
+
+    /** Identifies a page: "57221:84". */
+    fun pageKey(body: String, code: String) = "${alertId(body) ?: body.hashCode()}:$code"
+
+    /**
+     * True if every page in these texts is in [acked] and at least one text is from PagerDuty (a page or its
+     * "acknowledged" reply). Decides whether the Messages notification for the thread can go.
+     */
+    fun allHandled(acked: Set<String>, texts: List<String>): Boolean {
+        var pagerDuty = false
+        for (t in texts) {
+            val code = ackCode(t)
+            if (code != null) {
+                if (pageKey(t, code) !in acked) return false
+                pagerDuty = true
+            } else if (isConfirmation(t)) pagerDuty = true
+        }
+        return pagerDuty
+    }
 }
