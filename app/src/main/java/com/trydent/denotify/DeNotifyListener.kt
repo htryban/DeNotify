@@ -131,6 +131,9 @@ class DeNotifyListener : NotificationListenerService() {
             r.importance < NotificationManager.IMPORTANCE_DEFAULT) return  // quiet anyway
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        // Never quiet a page: Messages' notification for a PagerDuty SMS lands right after SmsReceiver sees it.
+        if (System.currentTimeMillis() - PageAck.lastPageAt < 30_000) return
+        if (text.any.contains(PAGER_SENDER) || AckParser.ackCode(text.any) != null) return
         val h = text.any.hashCode()
         if (lastText.put(sbn.key, h) == h) return  // same text: an update or regroup, not a new message
         if (lastText.size > 300) lastText.clear()

@@ -2,7 +2,8 @@
 
 A small, battery-friendly notification manager for rooted Android 13+ phones. It replaces a
 BuzzKill + Tidy Panel setup with only the parts that get used: rules that hide or dismiss
-notifications, a 2FA code copier with auto-paste, and a per-conversation cooldown for chats.
+notifications, a 2FA code copier with auto-paste, a per-conversation cooldown for chats, and
+Page Ack, which answers PagerDuty SMS pages with their acknowledge code.
 
 ## Features
 
@@ -21,14 +22,19 @@ notifications, a 2FA code copier with auto-paste, and a per-conversation cooldow
   one-digit boxes), then switches the service off again. The code stays on the clipboard.
 - **Chat cooldown.** After a conversation alerts, later messages in that conversation stay silent
   for a set time (2 minutes by default); other conversations still alert.
+- **Page Ack.** When a PagerDuty SMS page arrives ("… Reply 4: Ack, 6: Resolv …"), DeNotify
+  replies with the Ack code so PagerDuty doesn't phone you. The text still lands in Messages, and
+  DeNotify posts its own quiet "Acknowledged #N" notification (or a loud one if the reply fails).
+  It doesn't need to be the default SMS app. Sender numbers are configurable in Settings.
 - **Activity log** of what each rule did, and rule export/import as JSON.
 
 ## How it stays light
 
 DeNotify is a notification listener and nothing else runs in the background: no service of its
 own, no wake locks, no polling. Notifications from apps without a rule are skipped after one set
-lookup. Rule hit counters and the log are written to disk at most once a minute. The
-accessibility service is enabled only while a fresh code is waiting.
+lookup. Page Ack is a manifest SMS receiver, so it only wakes when a text arrives. Rule hit
+counters and the log are written to disk at most once a minute. The accessibility service is
+enabled only while a fresh code is waiting.
 
 ## Requirements
 
@@ -44,13 +50,15 @@ settings permission:
 cmd notification allow_listener com.trydent.denotify/com.trydent.denotify.DeNotifyListener 0
 pm grant com.trydent.denotify android.permission.POST_NOTIFICATIONS
 pm grant com.trydent.denotify android.permission.WRITE_SECURE_SETTINGS
+pm grant com.trydent.denotify android.permission.RECEIVE_SMS   # Page Ack
+pm grant com.trydent.denotify android.permission.SEND_SMS      # Page Ack
 ```
 
 ## Building
 
 ```sh
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest    # rule matcher and code detector tests
+./gradlew testDebugUnitTest    # rule matcher, code detector and page parser tests
 ```
 
 ## How the cooldown works

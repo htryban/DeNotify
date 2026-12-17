@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Granted with root (pm grant); lets DeNotify switch its paste service on only while a code is fresh. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
@@ -39,6 +41,16 @@
         </service>
 
         <receiver android:name=".CopyAgainReceiver" android:exported="false" />
+
+        <!-- Page Ack: sees incoming SMS without being the default SMS app; Messages still gets them. -->
+        <receiver android:name=".SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".SentReceiver" android:exported="false" />
 
         <service
             android:name=".PasteService"

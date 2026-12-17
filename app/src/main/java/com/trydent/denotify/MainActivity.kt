@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -157,8 +158,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
     Scaffold(topBar = {
         TopAppBar(title = { Text("Settings") }, navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
     }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(pad).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Notification access", style = MaterialTheme.typography.titleMedium)
                     Text(if (granted) "Granted" else "Not granted: DeNotify can't see notifications")
@@ -180,11 +181,56 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
                 Switch(autoPaste, { autoPaste = it; RuleStore.setAutoPaste(it); if (!it) AutoPaste.disarm(ctx, "turned off") })
             }
+            PageAckCard()
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton({ export.launch("denotify-rules.json") }) { Text("Export rules") }
                 OutlinedButton({ import.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import rules") }
             }
             msg?.let { Text(it) }
+        }
+    }
+}
+
+
+@Composable
+private fun PageAckCard() {
+    val ctx = LocalContext.current
+    val need = arrayOf(android.Manifest.permission.RECEIVE_SMS, android.Manifest.permission.SEND_SMS)
+    fun hasPerms() = need.all { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+    var perms by remember { mutableStateOf(hasPerms()) }
+    var on by remember { mutableStateOf(PageAck.enabled(ctx)) }
+    var senders by remember { mutableStateOf(PageAck.senders(ctx)) }
+    var test by remember { mutableStateOf("") }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { perms = hasPerms() }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Page Ack", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when {
+                            !perms -> "Needs SMS permission"
+                            on -> "Replies to PagerDuty pages with their Ack code"
+                            else -> "Off: pages are only logged"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(on, { on = it; PageAck.setEnabled(ctx, it) })
+            }
+            if (!perms) Button({ ask.launch(need) }) { Text("Grant SMS permission") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(senders, { senders = it }, Modifier.weight(1f), label = { Text("Sender numbers (comma separated)") },
+                    singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone))
+                TextButton({ PageAck.setSenders(ctx, senders) }, enabled = senders.trim() != PageAck.senders(ctx)) { Text("Save") }
+            }
+            OutlinedTextField(test, { test = it }, Modifier.fillMaxWidth(), label = { Text("Test a page (nothing is sent)") },
+                placeholder = { Text("ALRT #1 … Reply 4: Ack, 6: Resolv") }, minLines = 1, maxLines = 3)
+            if (test.isNotBlank()) {
+                val code = com.trydent.denotify.core.AckParser.ackCode(test)
+                Text(if (code == null) "No Ack code found" else "Would reply $code", style = MaterialTheme.typography.labelLarge,
+                    color = if (code == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }
