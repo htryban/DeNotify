@@ -18,6 +18,7 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** [system]: preinstalled and nothing a person opens directly (no launcher icon). Messages, Phone, Gmail etc. are not "system". */
 data class AppInfo(val pkg: String, val label: String, val system: Boolean, val launcher: Boolean)
 
 object AppCache {
@@ -48,7 +49,7 @@ object AppCache {
             .map { it.activityInfo.packageName }.toSet()
         return pm.getInstalledApplications(0).map {
             AppInfo(it.packageName, pm.getApplicationLabel(it).toString(),
-                it.flags and ApplicationInfo.FLAG_SYSTEM != 0, it.packageName in launcher)
+                it.flags and ApplicationInfo.FLAG_SYSTEM != 0 && it.packageName !in launcher, it.packageName in launcher)
         }.sortedBy { it.label.lowercase() }
     }
 }

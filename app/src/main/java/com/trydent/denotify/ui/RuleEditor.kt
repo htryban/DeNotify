@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +34,21 @@ import kotlinx.coroutines.withContext
 fun actionLabel(a: Action) = when (a) { Action.HIDE -> "hide"; Action.DISMISS -> "dismiss"; Action.COPY_CODE -> "copy the code"; Action.COOLDOWN -> "stay quiet" }
 fun fieldLabel(f: Field) = when (f) { Field.TITLE -> "title"; Field.BODY -> "text"; Field.ANY -> "title or text" }
 
+/** Each kind of token gets its own colour so a rule reads at a glance: apps, what's matched, and what happens. */
+@Composable
+fun tokenColors(key: String, action: Action): Pair<Color, Color> {
+    val c = MaterialTheme.colorScheme
+    return when (key) {
+        "apps" -> c.secondaryContainer to c.onSecondaryContainer
+        "field" -> c.surfaceContainerHighest to c.onSurface
+        "text" -> c.primaryContainer to c.onPrimaryContainer
+        else -> when (action) { // action and duration
+            Action.HIDE, Action.DISMISS -> c.errorContainer to c.onErrorContainer
+            Action.COPY_CODE, Action.COOLDOWN -> c.tertiaryContainer to c.onTertiaryContainer
+        }
+    }
+}
+
 /** BuzzKill-style sentence: tappable highlighted tokens that each edit one part of the rule. */
 @Composable
 fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
@@ -41,15 +57,19 @@ fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
     val noPatterns = rule.patterns.isEmpty()
 
     @Composable fun W(s: String) = Text(s, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
-    @Composable fun T(s: String, key: String) {
+    @Composable fun T(s: String, key: String, pkg: String? = null) {
+        val (bg, fg) = tokenColors(key, rule.action)
         Surface(
             shape = MaterialTheme.shapes.extraSmall,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            color = bg,
+            contentColor = fg,
             modifier = Modifier.clickable { dialog = key },
         ) {
-            Text(s, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+            Row(Modifier.padding(start = if (pkg != null) 3.dp else 6.dp, end = 6.dp, top = 1.dp, bottom = 1.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (pkg != null) AppIcon(pkg, 16.dp)
+                Text(s, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+            }
         }
     }
 
@@ -63,7 +83,7 @@ fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
         if (rule.packages.isEmpty()) T("any app", "apps")
         else rule.packages.forEachIndexed { i, p ->
             if (i > 0) W("or")
-            T(AppCache.label(ctx, p), "apps")
+            T(AppCache.label(ctx, p), "apps", p)
         }
         W("posts a notification")
         if (noPatterns && rule.action == Action.COOLDOWN) {
@@ -193,9 +213,9 @@ fun AppPickerDialog(selected: List<String>, onDismiss: () -> Unit, onOk: (List<S
     val apps by produceState<List<AppInfo>>(emptyList()) { value = withContext(Dispatchers.IO) { AppCache.loadAll(ctx) } }
     var sel by remember { mutableStateOf(selected.toSet()) }
     var query by remember { mutableStateOf("") }
-    var showAll by remember { mutableStateOf(false) }
+    var showSystem by remember { mutableStateOf(false) }
     val known = apps.map { it.pkg }.toSet()
-    val shown = (apps.filter { showAll || it.launcher } +
+    val shown = (apps.filter { showSystem || !it.system || it.pkg in selected } +
         selected.filter { it !in known }.map { AppInfo(it, it, false, false) })
         .filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }
         .sortedWith(compareByDescending<AppInfo> { it.pkg in sel }.thenBy { it.label.lowercase() })
@@ -211,8 +231,8 @@ fun AppPickerDialog(selected: List<String>, onDismiss: () -> Unit, onOk: (List<S
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     placeholder = { Text("Search apps") }, singleLine = true)
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Include apps without a launcher icon", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(showAll, { showAll = it })
+                    Text("Show system apps", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(showSystem, { showSystem = it })
                 }
                 if (apps.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                 LazyColumn(Modifier.weight(1f)) {

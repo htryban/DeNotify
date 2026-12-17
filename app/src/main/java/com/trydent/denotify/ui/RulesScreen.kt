@@ -3,9 +3,11 @@
 package com.trydent.denotify.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -38,6 +40,8 @@ private fun RuleCard(r: Rule, onEdit: (Rule) -> Unit) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp, 12.dp, 8.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                RuleIcons(r.packages)
+                Spacer(Modifier.width(12.dp))
                 Text(r.name ?: "Rule", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Switch(r.enabled, { v -> RuleStore.updateRules { l -> l.map { if (it.id == r.id) it.copy(enabled = v) else it } } })
                 Box {
@@ -66,6 +70,24 @@ private fun RuleCard(r: Rule, onEdit: (Rule) -> Unit) {
                 if (missing.isNotEmpty()) AssistChip({}, { Text("not installed: ${missing.size}") },
                     leadingIcon = { Icon(Icons.Filled.Warning, null, Modifier.size(16.dp)) })
             }
+        }
+    }
+}
+
+/** Up to three overlapping app icons for the rule's apps; a neutral badge when it applies to any app. */
+@Composable
+private fun RuleIcons(pkgs: List<String>) {
+    if (pkgs.isEmpty()) {
+        Surface(Modifier.size(32.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Apps, null, Modifier.size(20.dp)) }
+        }
+        return
+    }
+    val shown = pkgs.take(3)
+    Box(Modifier.width(32.dp + 14.dp * (shown.size - 1)).height(32.dp)) {
+        shown.forEachIndexed { i, p ->
+            Box(Modifier.offset(x = 14.dp * i)) { AppIcon(p, 32.dp) }
         }
     }
 }
