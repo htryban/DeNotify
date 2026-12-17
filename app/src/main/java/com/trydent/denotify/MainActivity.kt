@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
@@ -55,19 +56,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String) { Rules("Rules"), Live("Live"), Activity("Activity") }
+private enum class Tab(val label: String) { Rules("Rules"), Replies("Replies"), Live("Live"), Activity("Activity") }
 
 @Composable
 private fun DeNotifyRoot() {
     var tab by remember { mutableStateOf(Tab.Rules) }
     var settings by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Pair<Rule, Boolean>?>(null) }
+    var editingReply by remember { mutableStateOf<Pair<ReplyRule, Boolean>?>(null) }
+    var presets by remember { mutableStateOf(false) }
     val snack = remember { SnackbarHostState() }
     var updated by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(updated) { updated?.let { snack.showSnackbar("Updated to $it"); updated = null } }
 
     editing?.let { (rule, isNew) ->
         RuleEditorScreen(rule, isNew) { editing = null }
+        return
+    }
+    editingReply?.let { (reply, isNew) ->
+        ReplyEditorScreen(reply, isNew) { editingReply = null }
         return
     }
     if (settings) {
@@ -93,7 +100,7 @@ private fun DeNotifyRoot() {
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
                         icon = {
-                            Icon(when (t) { Tab.Rules -> Icons.Filled.Rule; Tab.Live -> Icons.Filled.Notifications; Tab.Activity -> Icons.Filled.History }, null)
+                            Icon(when (t) { Tab.Rules -> Icons.Filled.Rule; Tab.Replies -> Icons.AutoMirrored.Filled.Reply; Tab.Live -> Icons.Filled.Notifications; Tab.Activity -> Icons.Filled.History }, null)
                         },
                         label = { Text(t.label) },
                     )
@@ -106,10 +113,16 @@ private fun DeNotifyRoot() {
                 onClick = { editing = Rule(id = "r" + UUID.randomUUID().toString().take(8), action = Action.HIDE) to true },
                 icon = { Icon(Icons.Filled.Add, null) }, text = { Text("New rule") },
             )
+            if (tab == Tab.Replies) ExtendedFloatingActionButton(
+                onClick = { presets = true },
+                icon = { Icon(Icons.Filled.Add, null) }, text = { Text("New reply") },
+            )
         },
     ) { pad ->
+        if (presets) ReplyPresetDialog({ presets = false; editingReply = it to true }) { presets = false }
         when (tab) {
             Tab.Rules -> RulesScreen(pad) { editing = it to false }
+            Tab.Replies -> RepliesScreen(pad) { editingReply = it to false }
             Tab.Live -> LiveScreen(pad)
             Tab.Activity -> ActivityScreen(pad)
         }
@@ -140,6 +153,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(false) }
     var codesVisible by remember { mutableStateOf(true) }
+    var exactAlarms by remember { mutableStateOf(true) }
     var paused by remember { mutableStateOf(RuleStore.paused) }
     var autoPaste by remember { mutableStateOf(RuleStore.autoPaste) }
     var msg by remember { mutableStateOf<String?>(null) }
@@ -149,6 +163,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             if (e == Lifecycle.Event.ON_RESUME) {
                 granted = ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx)
                 codesVisible = CodeAccess.allowed(ctx)
+                exactAlarms = ReplyScheduler.canExact(ctx)
             }
         }
         owner.lifecycle.addObserver(o)
@@ -197,66 +212,22 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
                 Switch(autoPaste, { autoPaste = it; RuleStore.setAutoPaste(it); if (!it) AutoPaste.disarm(ctx, "turned off") })
             }
-            PageAckCard()
+            if (!exactAlarms) Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Replies", style = MaterialTheme.typography.titleMedium)
+                    Text("Exact alarms are not allowed, so delayed replies can be a few minutes late. Allow them once with root or adb:",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(ReplyScheduler.EXACT_COMMAND, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                    }
+                }
+            } else Text("Replies: exact alarms allowed, delayed replies go out on time.", style = MaterialTheme.typography.bodySmall)
             UpdatesCard()
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton({ export.launch("denotify-rules.json") }) { Text("Export rules") }
                 OutlinedButton({ import.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import rules") }
             }
             msg?.let { Text(it) }
-        }
-    }
-}
-
-
-@Composable
-private fun PageAckCard() {
-    val ctx = LocalContext.current
-    val need = arrayOf(android.Manifest.permission.RECEIVE_SMS, android.Manifest.permission.SEND_SMS)
-    fun hasPerms() = need.all { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
-    var perms by remember { mutableStateOf(hasPerms()) }
-    var on by remember { mutableStateOf(PageAck.enabled(ctx)) }
-    var senders by remember { mutableStateOf(PageAck.senders(ctx)) }
-    var clear by remember { mutableStateOf(PageAck.clearThread(ctx)) }
-    var test by remember { mutableStateOf("") }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { perms = hasPerms() }
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Page Ack", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        when {
-                            !perms -> "Needs SMS permission"
-                            on -> "Replies to PagerDuty pages with their Ack code"
-                            else -> "Off: pages are only logged"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(on, { on = it; PageAck.setEnabled(ctx, it) })
-            }
-            if (!perms) Button({ ask.launch(need) }) { Text("Grant SMS permission") }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Clear PagerDuty texts", style = MaterialTheme.typography.bodyLarge)
-                    Text("Once PagerDuty confirms the ack, remove the page and its reply from Messages' notifications. " +
-                        "DeNotify's own notification for the page stays.", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(clear, { clear = it; PageAck.setClearThread(ctx, it) })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(senders, { senders = it }, Modifier.weight(1f), label = { Text("Sender numbers (comma separated)") },
-                    singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone))
-                TextButton({ PageAck.setSenders(ctx, senders) }, enabled = senders.trim() != PageAck.senders(ctx)) { Text("Save") }
-            }
-            OutlinedTextField(test, { test = it }, Modifier.fillMaxWidth(), label = { Text("Test a page (nothing is sent)") },
-                placeholder = { Text("ALRT #1 … Reply 4: Ack, 6: Resolv") }, minLines = 1, maxLines = 3)
-            if (test.isNotBlank()) {
-                val code = com.trydent.denotify.core.AckParser.ackCode(test)
-                Text(if (code == null) "No Ack code found" else "Would reply $code", style = MaterialTheme.typography.labelLarge,
-                    color = if (code == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            }
         }
     }
 }

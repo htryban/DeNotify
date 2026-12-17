@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Delayed replies fire on time; root can grant it: appops set com.trydent.denotify SCHEDULE_EXACT_ALARM allow -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- In-app updates from GitHub Releases. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -45,7 +47,7 @@
 
         <receiver android:name=".CopyAgainReceiver" android:exported="false" />
 
-        <!-- Page Ack: sees incoming SMS without being the default SMS app; Messages still gets them. -->
+        <!-- SMS replies: sees incoming SMS without being the default SMS app; Messages still gets them. -->
         <receiver android:name=".SmsReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
@@ -54,6 +56,7 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".SentReceiver" android:exported="false" />
+        <receiver android:name=".ReplyAlarmReceiver" android:exported="false" />
 
         <!-- The installer's verdict for an in-app update. -->
         <receiver android:name=".update.InstallResultReceiver" android:exported="false" />

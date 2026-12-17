@@ -28,7 +28,9 @@ object RuleMatcher {
     fun wouldFire(rule: Rule, pkg: String, t: NotifText): Boolean {
         if (!matches(rule, pkg, t)) return false
         if (rule.action != Action.COPY_CODE) return true
-        if (t.title.contains("342683") || t.body.contains("342683")) return false
+        // Text an SMS reply rule answers (a PagerDuty page) carries numbers that aren't codes.
+        if (RuleStore.replies.value.any { it.enabled && it.source == ReplySource.SMS && it.match != ReplyMatch.ANY &&
+                ReplyMatcher.match(it, t.body, null) != null }) return false
         return CodeDetector.extract(t) != null
     }
 }

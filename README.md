@@ -3,7 +3,7 @@
 A small, battery-friendly notification manager for rooted Android 13+ phones. It replaces a
 BuzzKill + Tidy Panel setup with only the parts that get used: rules that hide or dismiss
 notifications, a 2FA code copier with auto-paste, a per-conversation cooldown for chats, and
-Page Ack, which answers PagerDuty SMS pages with their acknowledge code.
+Replies, which answer messages automatically (it also acks PagerDuty SMS pages).
 
 ## Features
 
@@ -23,16 +23,25 @@ Page Ack, which answers PagerDuty SMS pages with their acknowledge code.
 - **Auto-paste.** For two minutes after a code is copied, DeNotify switches on its accessibility
   service, pastes the code into the first code field you tap (single fields, split one-digit
   boxes, and Jetpack Compose fields on a screen that asks for a code), then switches the service
-  off again. The code stays on the clipboard.
+  off again. Plain fields that look like a message box (chat and assistant apps, multi-line fields,
+  a Send button, a "Message"/"Reply" hint) are left alone. The code stays on the clipboard.
 - **Chat cooldown.** After a conversation alerts, later messages in that conversation stay silent
   for a set time (2 minutes by default); other conversations still alert.
-- **Page Ack.** When a PagerDuty SMS page arrives ("… Reply 4: Ack, 6: Resolv …"), DeNotify
-  replies with the Ack code so PagerDuty doesn't phone you. The text still lands in Messages, and
-  DeNotify posts its own quiet "Acknowledged #N" notification (or a loud one if the reply fails).
-  It doesn't need to be the default SMS app. Sender numbers are configurable in Settings.
-  Optionally (on by default), once PagerDuty texts back that the page is acknowledged, DeNotify
-  clears the page and that reply from Messages' notifications, so only its own notification is
-  left. A thread with a page that hasn't been acked is never cleared.
+- **Replies.** Rules that answer incoming messages, in the Replies tab. A *chat* rule answers a
+  messaging app's notification through its own reply button (Messages including RCS, WhatsApp,
+  Signal, ...); an *SMS* rule sends a text with SmsManager on the same SIM, which also works for
+  short codes. Match anything, text that contains words (whole words, ignoring case) or regular
+  expressions; filter by sender and app. The reply is a template: `$1` / `${name}` are regex groups,
+  `{sender}` and `{first}` the sender's name. Delay it ("Thank you!" ten minutes after a happy
+  birthday; a pending notification offers *Send now* and *Cancel*, and a chat reply is dropped if you
+  read the conversation first), answer each person at most once per hour/day/week, and optionally
+  clear the conversation's notification once everything in it is handled. Presets: birthday thanks,
+  driving / away, and PagerDuty ack ("... Reply 4: Ack, 6: Resolv" is answered with `4`; this was
+  Page Ack, and its old settings are migrated into the preset). A test box shows what a message
+  would get. Always on: never answers your own messages, at most 3 automatic replies to one sender per
+  hour, so two auto-responders can't loop (a per-rule switch; off for PagerDuty so every page is
+  answered), nothing for notifications already there at start or
+  messages older than 10 minutes, and the same message is answered once.
 - **Activity log** of what each rule did, and rule export/import as JSON.
 - **In-app updates.** DeNotify checks this repo's GitHub Releases when you open it (at most every
   6 hours; can be turned off, and pre-releases are opt-in). A newer version shows as a pill in the
@@ -45,7 +54,8 @@ Page Ack, which answers PagerDuty SMS pages with their acknowledge code.
 
 DeNotify is a notification listener and nothing else runs in the background: no service of its
 own, no wake locks, no polling. Notifications from apps without a rule are skipped after one set
-lookup. Page Ack is a manifest SMS receiver, so it only wakes when a text arrives. Rule hit
+lookup. SMS replies use a manifest receiver, so they only wake when a text arrives, and delays are
+AlarmManager alarms. Rule hit
 counters and the log are written to disk at most once a minute. The accessibility service is
 enabled only while a fresh code is waiting.
 
@@ -65,8 +75,9 @@ cmd notification allow_listener com.trydent.denotify/com.trydent.denotify.DeNoti
 appops set com.trydent.denotify RECEIVE_SENSITIVE_NOTIFICATIONS allow   # Android 15+: see below
 pm grant com.trydent.denotify android.permission.POST_NOTIFICATIONS
 pm grant com.trydent.denotify android.permission.WRITE_SECURE_SETTINGS
-pm grant com.trydent.denotify android.permission.RECEIVE_SMS   # Page Ack
-pm grant com.trydent.denotify android.permission.SEND_SMS      # Page Ack
+pm grant com.trydent.denotify android.permission.RECEIVE_SMS   # SMS replies
+pm grant com.trydent.denotify android.permission.SEND_SMS      # SMS replies
+appops set com.trydent.denotify SCHEDULE_EXACT_ALARM allow     # delayed replies on time
 ```
 
 Android 15 and later blank out one-time codes in the notifications they hand to listener apps
@@ -81,7 +92,7 @@ uninstalling and reinstalling needs them again.
 ```sh
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleRelease      # signed if keystore.properties exists (storeFile, storePassword, keyAlias, keyPassword)
-./gradlew testDebugUnitTest    # rule matcher, code detector and page parser tests
+./gradlew testDebugUnitTest    # rule matcher, code detector and reply tests
 ```
 
 ## How the cooldown works

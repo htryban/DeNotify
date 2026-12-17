@@ -54,8 +54,11 @@ class DeNotifyListener : NotificationListenerService() {
         try {
             val active = activeNotifications ?: emptyArray()
             // Newest first, so an older code still in the shade never replaces a newer one.
-            for (sbn in active.sortedByDescending { it.postTime }) process(sbn, initial = true)
-        } catch (_: Exception) {}
+            for (sbn in active.sortedByDescending { it.postTime }) {
+                process(sbn, initial = true)
+                runCatching { ChatReplies.onPosted(this, sbn, initial = true) }  // baseline only
+            }
+        } catch (t: Throwable) { android.util.Log.e("DeNotify", "initial pass", t) }
         if (liveVisible) refreshLive() else _live.value = LiveState(connected = true)
     }
 
@@ -68,8 +71,12 @@ class DeNotifyListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (System.currentTimeMillis() - PageAck.confirmedAt < CLEAR_WINDOW_MS && clearIfPagerThread(sbn)) return
-        process(sbn, initial = false)
+        // A bug in one feature must never take the listener down (Android then stops restarting it for an hour).
+        try {
+            if (clearIfHandled(sbn)) return
+            process(sbn, initial = false)
+        } catch (t: Throwable) { android.util.Log.e("DeNotify", "rules", t) }
+        runCatching { ChatReplies.onPosted(this, sbn, initial = false) }.onFailure { android.util.Log.e("DeNotify", "chat reply", it) }
         if (liveVisible) scheduleRefresh()
     }
 
@@ -133,9 +140,9 @@ class DeNotifyListener : NotificationListenerService() {
             r.importance < NotificationManager.IMPORTANCE_DEFAULT) return  // quiet anyway
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        // Never quiet a page: Messages' notification for a PagerDuty SMS lands right after SmsReceiver sees it.
-        if (System.currentTimeMillis() - PageAck.lastPageAt < 30_000) return
-        if (text.any.contains(PAGER_SENDER) || AckParser.ackCode(text.any) != null) return
+        // Never quiet a reply-rule SMS: Messages' notification for it lands right after SmsReceiver sees it.
+        if (System.currentTimeMillis() - ReplyEngine.lastSmsAt < 30_000) return
+        if (ReplyEngine.isAutoHandled(text.any)) return
         val h = text.any.hashCode()
         if (lastText.put(sbn.key, h) == h) return  // same text: an update or regroup, not a new message
         if (lastText.size > 300) lastText.clear()
@@ -176,7 +183,7 @@ class DeNotifyListener : NotificationListenerService() {
     }
 
     private fun handleCode(rule: Rule, sbn: StatusBarNotification, text: NotifText) {
-        if (text.title.contains(PAGER_SENDER) || text.body.contains(PAGER_SENDER)) return
+        if (ReplyEngine.isAutoHandled(text.any)) return  // e.g. a page with "Reply 4: Ack": not a code
         // A group summary repeats its children (Gmail posts both); the child is enough.
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         // Android blanks the code out for listeners without sensitive-notification access; what's left (a year,
@@ -199,36 +206,38 @@ class DeNotifyListener : NotificationListenerService() {
         hit(rule, sbn, text, "copied $code", "copy code", CodeDetector.context(text, code))
     }
 
-    // ---- Page Ack: clear the PagerDuty thread from Messages once acknowledged ----
-    /** Called when PagerDuty's "acknowledged" reply arrives. */
-    fun clearPagerThread() {
+    // ---- Replies: clear a conversation once every message in it is handled ----
+    /** A rule's clearing window just opened: sweep what is already posted. */
+    fun clearReplyThreads() {
         handler.post {
-            try { for (sbn in activeNotifications ?: emptyArray()) clearIfPagerThread(sbn) } catch (_: Exception) {}
+            try { for (sbn in activeNotifications ?: emptyArray()) clearIfHandled(sbn) } catch (_: Exception) {}
         }
     }
 
-    private fun clearIfPagerThread(sbn: StatusBarNotification): Boolean {
-        if (!PageAck.clearThread(this) || !sbn.isClearable) return false
-        val pkg = sbn.packageName
-        if (pkg != "com.google.android.apps.messaging" && pkg != android.provider.Telephony.Sms.getDefaultSmsPackage(this)) return false
+    /** Cancels [sbn] if it is a conversation of a rule with an open clearing window and all of it is handled. */
+    fun clearIfHandled(sbn: StatusBarNotification): Boolean {
+        val open = ReplyClear.active()
+        if (open.isEmpty() || !sbn.isClearable) return false
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
+        val pkg = sbn.packageName
         val e = n.extras
-        val title = (e.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: e.getCharSequence(Notification.EXTRA_TITLE))?.toString().orEmpty()
+        val title = ChatReplies.conversation(n)
         val msgs = e.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable::class.java)
             ?.mapNotNull { (it as? android.os.Bundle)?.getCharSequence("text")?.toString() }.orEmpty()
-        // A bare number is the ack reply itself, if Messages shows it.
         val texts = msgs.ifEmpty { listOfNotNull(e.getCharSequence(Notification.EXTRA_TEXT)?.toString()) }
-            .filter { t -> t.isNotBlank() && !t.trim().all { it.isDigit() } }
-        // The thread is PagerDuty's: its title is a watched sender, or everything in it reads like PagerDuty.
-        val fromSender = AckParser.senderMatches(PageAck.senders(this), title)
-        if (!fromSender && texts.any { AckParser.ackCode(it) == null && !PageAck.isConfirmation(it) }) return false
-        if (!PageAck.allHandled(this, texts)) return false
-        return try {
-            cancelNotification(sbn.key)
-            PageAck.log(this, "thread", "clear", "removed from Messages notifications")
-            true
-        } catch (_: Exception) { false }
+        for (rule in RuleStore.replies.value) {
+            if (rule.id !in open) continue
+            val inApp = if (rule.source == ReplySource.SMS) pkg == ReplyRule.MESSAGES || pkg == android.provider.Telephony.Sms.getDefaultSmsPackage(this)
+                else rule.apps.isEmpty() || pkg in rule.apps
+            if (!inApp || !ReplyMatcher.allHandled(rule, ReplyState.replied(rule.id), texts, title)) continue
+            return try {
+                cancelNotification(sbn.key)
+                ReplyEngine.log(this, rule.name, pkg, title, "conversation cleared")
+                true
+            } catch (_: Exception) { false }
+        }
+        return false
     }
 
     /** Ranking.hasSensitiveContent() is hidden; false if this build doesn't have it. */
@@ -260,7 +269,7 @@ class DeNotifyListener : NotificationListenerService() {
 
     /** Re-run the rules over what is currently posted (after a rule is added or edited). */
     fun applyToActive() {
-        try { for (sbn in activeNotifications ?: emptyArray()) process(sbn, initial = true) } catch (_: Exception) {}
+        try { for (sbn in activeNotifications ?: emptyArray()) process(sbn, initial = true) } catch (t: Throwable) { android.util.Log.e("DeNotify", "apply", t) }
         if (liveVisible) scheduleRefresh()
     }
 
@@ -275,9 +284,6 @@ class DeNotifyListener : NotificationListenerService() {
         const val MUTE_GRACE_MS = 5_000L
         const val HINT_EXTRA_MS = 1_000L
         const val CODE_TTL_MS = 3 * 60 * 1000L
-        /** After PagerDuty's reply, how long a reposted Messages notification for the thread is still cleared. */
-        const val CLEAR_WINDOW_MS = 60_000L
-        const val PAGER_SENDER = "342683"
         const val CHANNEL = "codes"
 
         @Volatile var instance: DeNotifyListener? = null
