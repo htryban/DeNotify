@@ -1,0 +1,76 @@
+# DeNotify
+
+A small, battery-friendly notification manager for rooted Android 13+ phones. It replaces a
+BuzzKill + Tidy Panel setup with only the parts that get used: rules that hide or dismiss
+notifications, a 2FA code copier with auto-paste, and a per-conversation cooldown for chats.
+
+## Features
+
+- **Rules as sentences.** "When *YouTube* posts a notification whose *title or text* contains
+  *"asmr"*, *hide* it." Tap any highlighted part to change it. Match on title, text or both, by
+  plain text (ignores case) or regular expression, for one or more apps or any app.
+- **Hide or dismiss.** Clearable notifications are cancelled; ongoing ones (persistent "running"
+  notices) are snoozed for a year, and re-snoozed if the app posts them again.
+- **Live tab.** Every notification in the shade, plus the ones DeNotify has hidden (with an
+  Unhide button). Tap one to build a rule from it; the editor shows whether the rule matches it
+  and what else it would catch.
+- **Copy 2FA codes.** Codes in SMS, email or any app's notifications are copied to the clipboard
+  (marked sensitive) and DeNotify posts a quiet "Code copied" notification with *Copy again*.
+- **Auto-paste.** For two minutes after a code is copied, DeNotify switches on its accessibility
+  service, pastes the code into the first code field you tap (single fields and split
+  one-digit boxes), then switches the service off again. The code stays on the clipboard.
+- **Chat cooldown.** After a conversation alerts, later messages in that conversation stay silent
+  for a set time (2 minutes by default); other conversations still alert.
+- **Activity log** of what each rule did, and rule export/import as JSON.
+
+## How it stays light
+
+DeNotify is a notification listener and nothing else runs in the background: no service of its
+own, no wake locks, no polling. Notifications from apps without a rule are skipped after one set
+lookup. Rule hit counters and the log are written to disk at most once a minute. The
+accessibility service is enabled only while a fresh code is waiting.
+
+## Requirements
+
+- Android 13 or later (built and tested on Android 16)
+- Root, for the one-time permission grants below
+
+## Install
+
+Install the APK, open DeNotify, then grant notification access and (for auto-paste) the secure
+settings permission:
+
+```sh
+cmd notification allow_listener com.trydent.denotify/com.trydent.denotify.DeNotifyListener 0
+pm grant com.trydent.denotify android.permission.POST_NOTIFICATIONS
+pm grant com.trydent.denotify android.permission.WRITE_SECURE_SETTINGS
+```
+
+## Building
+
+```sh
+./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # rule matcher and code detector tests
+```
+
+## How the cooldown works
+
+A notification listener only hears about a notification after it has started alerting, so
+DeNotify mutes a message the way BuzzKill does: it snoozes it for a quarter of a second, which
+stops its sound and vibration, and it then returns to the shade. A notification returning from
+a snooze alerts again, so DeNotify also asks Android to hold notification sounds for about a
+second while that happens. At most the first few milliseconds of the alert get through.
+
+## License
+
+Copyright (C) 2026 Henry Tryban
+
+DeNotify is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License, version 3](LICENSE). Anyone who shares this app or a version of it
+must share its full source under the same license.
+
+### Name and icon
+
+The license covers the code, not the DeNotify name or its icon. Use them only to refer to this
+app or in unmodified builds of it. If you publish a modified version, give it a different name,
+icon and application ID so it isn't mistaken for this app.

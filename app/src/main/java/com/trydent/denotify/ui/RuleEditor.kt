@@ -1,0 +1,304 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package com.trydent.denotify.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.trydent.denotify.DeNotifyListener
+import com.trydent.denotify.LiveItem
+import com.trydent.denotify.core.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+fun actionLabel(a: Action) = when (a) { Action.HIDE -> "hide"; Action.DISMISS -> "dismiss"; Action.COPY_CODE -> "copy the code"; Action.COOLDOWN -> "stay quiet" }
+fun fieldLabel(f: Field) = when (f) { Field.TITLE -> "title"; Field.BODY -> "text"; Field.ANY -> "title or text" }
+
+/** BuzzKill-style sentence: tappable highlighted tokens that each edit one part of the rule. */
+@Composable
+fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
+    val ctx = LocalContext.current
+    var dialog by remember { mutableStateOf<String?>(null) }
+    val noPatterns = rule.patterns.isEmpty()
+
+    @Composable fun W(s: String) = Text(s, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+    @Composable fun T(s: String, key: String) {
+        Surface(
+            shape = MaterialTheme.shapes.extraSmall,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.clickable { dialog = key },
+        ) {
+            Text(s, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+        }
+    }
+
+    // Each app and each pattern is its own token, joined by plain "or" words.
+    // A trailing comma is glued to the token before it so it never wraps onto its own line.
+    @Composable fun Glued(content: @Composable () -> Unit) =
+        Row(verticalAlignment = Alignment.CenterVertically) { content(); W(",") }
+
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        W("When")
+        if (rule.packages.isEmpty()) T("any app", "apps")
+        else rule.packages.forEachIndexed { i, p ->
+            if (i > 0) W("or")
+            T(AppCache.label(ctx, p), "apps")
+        }
+        W("posts a notification")
+        if (noPatterns && rule.action == Action.COOLDOWN) {
+            W("in a conversation that just alerted,")
+        } else if (noPatterns && rule.action == Action.COPY_CODE) {
+            W("containing a verification code,")
+        } else {
+            W("whose"); T(fieldLabel(rule.field), "field")
+            T(if (rule.mode == Mode.CONTAINS) "contains" else "matches", "field")
+            if (noPatterns) Glued { T("…", "text") }
+            else rule.patterns.forEachIndexed { i, pat ->
+                if (i > 0) W("or")
+                if (i == rule.patterns.lastIndex) Glued { T("“$pat”", "text") } else T("“$pat”", "text")
+            }
+        }
+        T(actionLabel(rule.action), "action")
+        when (rule.action) {
+            Action.COPY_CODE -> W("(and keep it).")
+            Action.COOLDOWN -> { W("for"); T(durationLabel(rule.cooldownSec), "duration"); W("after each alert.") }
+            else -> W("it.")
+        }
+    }
+
+    when (dialog) {
+        "apps" -> AppPickerDialog(rule.packages, { dialog = null }) { onChange(rule.copy(packages = it)); dialog = null }
+        "field" -> FieldDialog(rule, { dialog = null }) { onChange(it); dialog = null }
+        "text" -> PatternsDialog(rule, { dialog = null }) { onChange(rule.copy(patterns = it)); dialog = null }
+        "action" -> ActionDialog(rule.action, { dialog = null }) { onChange(rule.copy(action = it)); dialog = null }
+        "duration" -> DurationDialog(rule.cooldownSec, { dialog = null }) { onChange(rule.copy(cooldownSec = it)); dialog = null }
+    }
+}
+
+@Composable
+private fun FieldDialog(rule: Rule, onDismiss: () -> Unit, onOk: (Rule) -> Unit) {
+    var f by remember { mutableStateOf(rule.field) }
+    var m by remember { mutableStateOf(rule.mode) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Match on") },
+        text = {
+            Column {
+                Field.entries.forEach { e ->
+                    Row(Modifier.fillMaxWidth().clickable { f = e }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(f == e, { f = e }); Text(fieldLabel(e).replaceFirstChar { it.uppercase() })
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Mode.entries.forEach { e ->
+                    Row(Modifier.fillMaxWidth().clickable { m = e }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(m == e, { m = e })
+                        Text(if (e == Mode.CONTAINS) "Contains (ignores case)" else "Regular expression")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ onOk(rule.copy(field = f, mode = m)) }) { Text("OK") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun PatternsDialog(rule: Rule, onDismiss: () -> Unit, onOk: (List<String>) -> Unit) {
+    var text by remember { mutableStateOf(rule.patterns.joinToString("\n")) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Text to match") },
+        text = {
+            Column {
+                Text("One per line. The rule fires if any line matches.", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8)
+            }
+        },
+        confirmButton = { TextButton({ onOk(text.lines().map { it.trim() }.filter { it.isNotEmpty() }) }) { Text("OK") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+fun durationLabel(sec: Int) = if (sec < 60) "$sec seconds" else (sec / 60).let { "$it minute${if (it == 1) "" else "s"}" }
+
+@Composable
+private fun DurationDialog(cur: Int, onDismiss: () -> Unit, onOk: (Int) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Stay quiet for") },
+        text = {
+            Column {
+                listOf(30, 60, 120, 300, 600, 1800).forEach { s ->
+                    Row(Modifier.fillMaxWidth().clickable { onOk(s) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(cur == s, { onOk(s) }); Text(durationLabel(s))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ActionDialog(cur: Action, onDismiss: () -> Unit, onOk: (Action) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Action") },
+        text = {
+            Column {
+                listOf(
+                    Action.HIDE to "Hide: remove it from the shade (snoozes ongoing ones)",
+                    Action.DISMISS to "Dismiss: same, shown as dismiss",
+                    Action.COPY_CODE to "Copy code: copy a 2FA code, keep the notification",
+                    Action.COOLDOWN to "Cooldown: after a conversation alerts, later messages in it stay silent for a while",
+                ).forEach { (a, d) ->
+                    Row(Modifier.fillMaxWidth().clickable { onOk(a) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(cur == a, { onOk(a) }); Text(d, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun AppPickerDialog(selected: List<String>, onDismiss: () -> Unit, onOk: (List<String>) -> Unit) {
+    val ctx = LocalContext.current
+    val apps by produceState<List<AppInfo>>(emptyList()) { value = withContext(Dispatchers.IO) { AppCache.loadAll(ctx) } }
+    var sel by remember { mutableStateOf(selected.toSet()) }
+    var query by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+    val known = apps.map { it.pkg }.toSet()
+    val shown = (apps.filter { showAll || it.launcher } +
+        selected.filter { it !in known }.map { AppInfo(it, it, false, false) })
+        .filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }
+        .sortedWith(compareByDescending<AppInfo> { it.pkg in sel }.thenBy { it.label.lowercase() })
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.systemBarsPadding()) {
+                TopAppBar(
+                    title = { Text("Apps (${if (sel.isEmpty()) "any" else sel.size.toString()})") },
+                    navigationIcon = { IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close") } },
+                    actions = { TextButton({ onOk(sel.toList()) }) { Text("Done") } },
+                )
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    placeholder = { Text("Search apps") }, singleLine = true)
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Include apps without a launcher icon", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(showAll, { showAll = it })
+                }
+                if (apps.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+                LazyColumn(Modifier.weight(1f)) {
+                    items(shown, key = { it.pkg }) { a ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { sel = if (a.pkg in sel) sel - a.pkg else sel + a.pkg }
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AppIcon(a.pkg)
+                            Column(Modifier.weight(1f)) {
+                                Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(a.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Checkbox(a.pkg in sel, null)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Live-match preview shared by the full editor and the "new rule from this" sheet. */
+@Composable
+fun MatchPreview(rule: Rule, source: LiveItem?) {
+    val live by DeNotifyListener.live.collectAsStateWithLifecycle()
+    val all = live.active + live.snoozed
+    val ownMatch = source?.let { RuleMatcher.matches(rule, it.pkg, NotifText(it.title, it.body)) }
+    val others = all.filter { it.key != source?.key && RuleMatcher.matches(rule, it.pkg, NotifText(it.title, it.body)) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (ownMatch != null) {
+            Text(
+                if (ownMatch) "Matches this notification ✓" else "Doesn't match this notification ✗",
+                color = if (ownMatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        if (!live.connected) {
+            Text("Live preview unavailable: notification access is off.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(
+                (if (source != null) "Also matches ${others.size} other" else "Matches ${others.size}") + " active notification" +
+                    (if (others.size == 1) "" else "s"),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            others.take(5).forEach {
+                Text("• ${AppCache.label(LocalContext.current, it.pkg)}: ${it.title}", style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+fun RuleEditorScreen(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
+    var rule by remember { mutableStateOf(initial) }
+    BackHandler(onBack = onClose)
+    DisposableEffect(Unit) {
+        DeNotifyListener.setLiveVisible(true)
+        onDispose { DeNotifyListener.setLiveVisible(false) }
+    }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(if (isNew) "New rule" else "Edit rule") },
+            navigationIcon = { IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = {
+                TextButton(onClick = {
+                    RuleStore.updateRules { list ->
+                        if (list.any { it.id == rule.id }) list.map { if (it.id == rule.id) rule else it } else list + rule
+                    }
+                    DeNotifyListener.instance?.applyToActive()
+                    onClose()
+                }) { Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp)); Text("Save") }
+            },
+        )
+    }) { pad ->
+        Column(Modifier.padding(pad).padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            OutlinedTextField(rule.name.orEmpty(), { rule = rule.copy(name = it.ifBlank { null }) }, Modifier.fillMaxWidth(),
+                label = { Text("Name (optional)") }, singleLine = true)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Box(Modifier.padding(16.dp)) { RuleSentence(rule) { rule = it } }
+            }
+            Text("Live check", style = MaterialTheme.typography.titleMedium)
+            MatchPreview(rule, null)
+        }
+    }
+}
