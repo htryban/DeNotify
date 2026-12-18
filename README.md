@@ -8,7 +8,7 @@ Replies, which answer messages automatically (it also acks PagerDuty SMS pages).
 ## Features
 
 - **Rules as sentences.** "When *YouTube* posts a notification whose *title or text* contains
-  *"asmr"*, *hide* it." Tap any highlighted part to change it. Match on title, text or both, by
+  *"short"*, *hide* it." Tap any highlighted part to change it. Match on title, text or both, by
   plain text (ignores case) or regular expression, for one or more apps or any app.
 - **Hide or dismiss.** Clearable notifications are cancelled; ongoing ones (persistent "running"
   notices) are snoozed for a year, and re-snoozed if the app posts them again.
