@@ -3,15 +3,20 @@
 package com.trydent.denotify.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,7 +45,7 @@ fun tokenColors(key: String, action: Action): Pair<Color, Color> {
     val c = MaterialTheme.colorScheme
     return when (key) {
         "apps" -> c.secondaryContainer to c.onSecondaryContainer
-        "field" -> c.surfaceContainerHighest to c.onSurface
+        "field", "mode" -> c.surfaceContainerHighest to c.onSurface
         "text" -> c.primaryContainer to c.onPrimaryContainer
         else -> when (action) { // action and duration
             Action.HIDE, Action.DISMISS -> c.errorContainer to c.onErrorContainer
@@ -49,16 +54,39 @@ fun tokenColors(key: String, action: Action): Pair<Color, Color> {
     }
 }
 
-/** BuzzKill-style sentence: tappable highlighted tokens that each edit one part of the rule. */
+/**
+ * BuzzKill-style sentence: tappable highlighted tokens that each edit one part of the rule.
+ * [large] = the editor's roomy version: full-size buttons with an outline and an edit icon.
+ */
 @Composable
-fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
+fun RuleSentence(rule: Rule, large: Boolean = false, onChange: (Rule) -> Unit) {
     val ctx = LocalContext.current
     var dialog by remember { mutableStateOf<String?>(null) }
     val noPatterns = rule.patterns.isEmpty()
 
-    @Composable fun W(s: String) = Text(s, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+    val textStyle = if (large) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium
+
+    @Composable fun W(s: String) = Text(s, style = textStyle, modifier = Modifier.padding(vertical = 2.dp))
     @Composable fun T(s: String, key: String, pkg: String? = null) {
         val (bg, fg) = tokenColors(key, rule.action)
+        if (large) {
+            Surface(
+                onClick = { dialog = key },
+                shape = MaterialTheme.shapes.small,
+                color = bg,
+                contentColor = fg,
+                border = BorderStroke(1.dp, fg.copy(alpha = 0.4f)),
+            ) {
+                Row(Modifier.heightIn(min = 48.dp).padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pkg != null) AppIcon(pkg, 24.dp)
+                    Text(s, Modifier.weight(1f, fill = false), style = textStyle.copy(fontWeight = FontWeight.Medium))
+                    if (key == "text") Icon(Icons.Filled.Edit, null, Modifier.size(18.dp))
+                    else Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(24.dp))
+                }
+            }
+            return
+        }
         Surface(
             shape = MaterialTheme.shapes.extraSmall,
             color = bg,
@@ -76,9 +104,13 @@ fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
     // Each app and each pattern is its own token, joined by plain "or" words.
     // A trailing comma is glued to the token before it so it never wraps onto its own line.
     @Composable fun Glued(content: @Composable () -> Unit) =
-        Row(verticalAlignment = Alignment.CenterVertically) { content(); W(",") }
+        Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f, fill = false)) { content() }; W(",") }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(if (large) 10.dp else 5.dp),
+        verticalArrangement = Arrangement.spacedBy(if (large) 14.dp else 4.dp),
+        itemVerticalAlignment = if (large) Alignment.CenterVertically else Alignment.Top,
+    ) {
         W("When")
         if (rule.packages.isEmpty()) T("any app", "apps")
         else rule.packages.forEachIndexed { i, p ->
@@ -92,8 +124,8 @@ fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
             W("containing a verification code,")
         } else {
             W("whose"); T(fieldLabel(rule.field), "field")
-            T(if (rule.mode == Mode.CONTAINS) "contains" else "matches", "field")
-            if (noPatterns) Glued { T("…", "text") }
+            T(if (rule.mode == Mode.CONTAINS) "contains" else "matches", "mode")
+            if (noPatterns) Glued { T(if (large) "add text" else "…", "text") }
             else rule.patterns.forEachIndexed { i, pat ->
                 if (i > 0) W("or")
                 if (i == rule.patterns.lastIndex) Glued { T("“$pat”", "text") } else T("“$pat”", "text")
@@ -109,37 +141,52 @@ fun RuleSentence(rule: Rule, onChange: (Rule) -> Unit) {
 
     when (dialog) {
         "apps" -> AppPickerDialog(rule.packages, { dialog = null }) { onChange(rule.copy(packages = it)); dialog = null }
-        "field" -> FieldDialog(rule, { dialog = null }) { onChange(it); dialog = null }
-        "text" -> PatternsDialog(rule, { dialog = null }) { onChange(rule.copy(patterns = it)); dialog = null }
+        "field" -> FieldDialog(rule.field, { dialog = null }) { onChange(rule.copy(field = it)); dialog = null }
+        "mode" -> ModeDialog(rule.mode, { dialog = null }) { onChange(rule.copy(mode = it)); dialog = null }
+        "text" -> if (rule.mode == Mode.REGEX) RegexDialog(rule, { dialog = null }) { onChange(rule.copy(patterns = it)); dialog = null }
+        else PatternsDialog(rule, { dialog = null }) { onChange(rule.copy(patterns = it)); dialog = null }
         "action" -> ActionDialog(rule.action, { dialog = null }) { onChange(rule.copy(action = it)); dialog = null }
         "duration" -> DurationDialog(rule.cooldownSec, { dialog = null }) { onChange(rule.copy(cooldownSec = it)); dialog = null }
     }
 }
 
+/** Where to look: the notification's title, its text, or both. */
 @Composable
-private fun FieldDialog(rule: Rule, onDismiss: () -> Unit, onOk: (Rule) -> Unit) {
-    var f by remember { mutableStateOf(rule.field) }
-    var m by remember { mutableStateOf(rule.mode) }
+private fun FieldDialog(cur: Field, onDismiss: () -> Unit, onOk: (Field) -> Unit) =
+    ChoiceDialog("Where to look", cur, listOf(
+        Field.TITLE to ("Title" to "Only the notification's title"),
+        Field.BODY to ("Text" to "Only the text below the title"),
+        Field.ANY to ("Title or text" to "Either one"),
+    ), onDismiss, onOk)
+
+/** How to compare it with the rule's text. */
+@Composable
+private fun ModeDialog(cur: Mode, onDismiss: () -> Unit, onOk: (Mode) -> Unit) =
+    ChoiceDialog("How to match", cur, listOf(
+        Mode.CONTAINS to ("Contains" to "Your text appears anywhere in it. Ignores upper and lower case."),
+        Mode.REGEX to ("Matches a pattern" to "For text that varies, like numbers. Uses regular expressions; the text button then opens a helper with a tester."),
+    ), onDismiss, onOk)
+
+/** Pick one: tapping a row chooses it and closes. */
+@Composable
+private fun <T> ChoiceDialog(title: String, cur: T, options: List<Pair<T, Pair<String, String>>>, onDismiss: () -> Unit, onOk: (T) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Match on") },
+        title = { Text(title) },
         text = {
             Column {
-                Field.entries.forEach { e ->
-                    Row(Modifier.fillMaxWidth().clickable { f = e }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(f == e, { f = e }); Text(fieldLabel(e).replaceFirstChar { it.uppercase() })
-                    }
-                }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Mode.entries.forEach { e ->
-                    Row(Modifier.fillMaxWidth().clickable { m = e }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(m == e, { m = e })
-                        Text(if (e == Mode.CONTAINS) "Contains (ignores case)" else "Regular expression")
+                options.forEach { (v, label) ->
+                    Row(Modifier.fillMaxWidth().clickable { onOk(v) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(cur == v, { onOk(v) })
+                        Column {
+                            Text(label.first, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                            Text(label.second, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
         },
-        confirmButton = { TextButton({ onOk(rule.copy(field = f, mode = m)) }) { Text("OK") } },
+        confirmButton = {},
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
 }
@@ -311,14 +358,21 @@ fun RuleEditorScreen(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
             },
         )
     }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)) {
             OutlinedTextField(rule.name.orEmpty(), { rule = rule.copy(name = it.ifBlank { null }) }, Modifier.fillMaxWidth(),
                 label = { Text("Name (optional)") }, singleLine = true)
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                Box(Modifier.padding(16.dp)) { RuleSentence(rule) { rule = it } }
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("Tap a highlighted part to change it", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    RuleSentence(rule, large = true) { rule = it }
+                }
             }
-            Text("Live check", style = MaterialTheme.typography.titleMedium)
-            MatchPreview(rule, null)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Live check", style = MaterialTheme.typography.titleMedium)
+                MatchPreview(rule, null)
+            }
         }
     }
 }

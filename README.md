@@ -12,6 +12,9 @@ Replies, which answer messages automatically (it also acks PagerDuty SMS pages).
 - **Rules as sentences.** "When *YouTube* posts a notification whose *title or text* contains
   *"short"*, *hide* it." Tap any highlighted part to change it. Match on title, text or both, by
   plain text (ignores case) or regular expression, for one or more apps or any app.
+- **Pattern helper.** For regular expressions: tap-to-insert building blocks, a pattern made from a
+  real notification (numbers become "any number"), a tester that highlights the match, and a
+  warning when a pattern is broken or would match everything.
 - **Hide or dismiss.** Clearable notifications are cancelled; ongoing ones (persistent "running"
   notices) are snoozed for a year, and re-snoozed if the app posts them again.
 - **Live tab.** Every notification in the shade, plus the ones DeNotify has hidden (with an

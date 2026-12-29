@@ -5,6 +5,7 @@ object RuleMatcher {
     private val regexCache = HashMap<String, Regex?>()
 
     private fun regex(p: String): Regex? = synchronized(regexCache) {
+        if (regexCache.size > 200) regexCache.clear() // the pattern editor tries one per keystroke
         regexCache.getOrPut(p) { try { Regex(p, RegexOption.IGNORE_CASE) } catch (e: Exception) { null } }
     }
 
