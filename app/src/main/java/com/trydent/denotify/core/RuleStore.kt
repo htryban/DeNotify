@@ -64,25 +64,20 @@ object RuleStore {
         prefs = ctx.getSharedPreferences("denotify", Context.MODE_PRIVATE)
         paused = prefs.getBoolean("paused", false)
         autoPaste = prefs.getBoolean("autoPaste", true)
-        val loaded = if (rulesFile.exists()) {
-            runCatching { json.decodeFromString(ListSerializer(Rule.serializer()), rulesFile.readText()) }.getOrNull()
-        } else null
-        if (loaded == null) {
-            _rules.value = Seeds.rules()
-            rulesDirty = true
-            flushNow()
-        } else _rules.value = loaded
-        if (!prefs.getBoolean("seed_cooldown", false)) {
-            if (_rules.value.none { it.id == Seeds.cooldown.id }) { _rules.value = _rules.value + Seeds.cooldown; rulesDirty = true; flushNow() }
-            prefs.edit().putBoolean("seed_cooldown", true).apply()
+        // A new install starts without any rules.
+        if (rulesFile.exists()) {
+            _rules.value = runCatching { json.decodeFromString(ListSerializer(Rule.serializer()), rulesFile.readText()) }
+                .getOrDefault(emptyList())
         }
         if (repliesFile.exists()) {
             _replies.value = runCatching { json.decodeFromString(ListSerializer(ReplyRule.serializer()), repliesFile.readText()) }
                 .getOrDefault(emptyList())
         } else {
-            _replies.value = listOf(migratePageAck(ctx))
-            repliesDirty = true
-            flushNow()
+            migratePageAck(ctx)?.let {
+                _replies.value = listOf(it)
+                repliesDirty = true
+                flushNow()
+            }
         }
         if (logFile.exists()) {
             _log.value = runCatching { json.decodeFromString(ListSerializer(LogEntry.serializer()), logFile.readText()) }
@@ -91,9 +86,10 @@ object RuleStore {
         rebuildIndex()
     }
 
-    /** First start with replies: Page Ack's settings become the PagerDuty preset rule. */
-    private fun migratePageAck(ctx: Context): ReplyRule {
+    /** Coming from a version with Page Ack (before 0.5): its settings become the PagerDuty preset rule. Null on a new install. */
+    private fun migratePageAck(ctx: Context): ReplyRule? {
         val old = ctx.getSharedPreferences("pageack", Context.MODE_PRIVATE)
+        if (old.all.isEmpty()) return null
         val senders = (old.getString("senders", null) ?: ReplyPresets.PAGERDUTY_SENDER)
             .split(',').map { it.trim() }.filter { it.isNotEmpty() }
         val rule = ReplyPresets.pagerDuty(

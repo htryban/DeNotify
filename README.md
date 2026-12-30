@@ -53,7 +53,7 @@ Replies, which answer messages automatically (it also acks PagerDuty SMS pages).
   top bar: tap it for the release notes, then *Update* downloads the APK, checks its SHA-256
   against what GitHub published and that it's signed with the same key as the installed app, and
   hands it to Android's installer. Android asks once to allow DeNotify to install apps, and
-  confirms each update. Your rules, settings and granted permissions carry over.
+  may confirm an update. Your rules, settings and granted permissions carry over.
 
 ## How it stays light
 
